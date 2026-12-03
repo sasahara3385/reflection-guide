@@ -231,14 +231,32 @@ function hit(p,c,r){
  return Math.hypot(p.x-c.x,p.y-c.y)<=r;
 }
 
-function keepOriginVisible(){
+function keepPointsVisible(){
  const r=rect();
+
+ // 壁の内側に収める範囲
  const minX=r.x+R,maxX=r.x+r.w-R;
  const minY=r.y+R,maxY=r.y+r.h-R;
- origin.x=maxX>=minX
-  ?clamp(origin.x,minX,maxX):r.x+r.w/2;
- origin.y=maxY>=minY
-  ?clamp(origin.y,minY,maxY):r.y+r.h/2;
+
+ // 発射点と操作点の両方を収められる移動範囲
+ const minMoveX=Math.max(minX-origin.x,minX-control.x);
+ const maxMoveX=Math.min(maxX-origin.x,maxX-control.x);
+
+ const minMoveY=Math.max(minY-origin.y,minY-control.y);
+ const maxMoveY=Math.min(maxY-origin.y,maxY-control.y);
+
+ // 2点を同じ量だけ移動
+ if(minMoveX<=maxMoveX){
+  const dx=clamp(0,minMoveX,maxMoveX);
+  origin.x+=dx;
+  control.x+=dx;
+ }
+
+ if(minMoveY<=maxMoveY){
+  const dy=clamp(0,minMoveY,maxMoveY);
+  origin.y+=dy;
+  control.y+=dy;
+ }
 }
 
 function resize(){
@@ -250,7 +268,7 @@ function resize(){
  scale=Math.min(vw/W,vh/H);
  ox=(vw-W*scale)/2;
  oy=(vh-H*scale)/2;
- keepOriginVisible();
+ keepPointsVisible();
  draw();
 }
 
@@ -284,7 +302,7 @@ function updateWall(side,value){
  if(side==='top')wall.top=clamp(v,0,wall.bottom-2);
  if(side==='bottom')wall.bottom=clamp(v,wall.top+2,100);
  syncWallInputs();
- keepOriginVisible();
+ keepPointsVisible();
  draw();
 }
 
@@ -303,7 +321,7 @@ $('wallEdit').onclick=()=>{
 $('wallReset').onclick=()=>{
  wall={...DEFAULT_WALL};
  syncWallInputs();
- keepOriginVisible();
+ keepPointsVisible();
  draw();
 };
 
@@ -571,25 +589,49 @@ canvas.addEventListener('pointermove',e=>{
   const horizontal=drag==='left'||drag==='right';
   updateWall(drag,horizontal?p.x/W*100:p.y/H*100);
  }else if(drag==='control'){
-  // 操作点の移動量を取得
-  const moveX=p.x-last.x;
-  const moveY=p.y-last.y;
+  // ドラッグによる移動量
+  const moveX=dx;
+  const moveY=dy;
+
+  const r=rect();
+
+  // 発射点・操作点が壁を越えない範囲
+  const minX=r.x+R,maxX=r.x+r.w-R;
+  const minY=r.y+R,maxY=r.y+r.h-R;
+
+  // 2点を同時に移動できる範囲を計算
+  const minMoveX=Math.max(
+   minX-origin.x,
+   minX-control.x
+  );
+  const maxMoveX=Math.min(
+   maxX-origin.x,
+   maxX-control.x
+  );
+
+  const minMoveY=Math.max(
+   minY-origin.y,
+   minY-control.y
+  );
+  const maxMoveY=Math.min(
+   maxY-origin.y,
+   maxY-control.y
+  );
+
+  // 移動量を制限
+  const actualX=minMoveX<=maxMoveX
+   ?clamp(moveX,minMoveX,maxMoveX):0;
+
+  const actualY=minMoveY<=maxMoveY
+   ?clamp(moveY,minMoveY,maxMoveY):0;
 
   // 発射点と操作点を同じ量だけ移動
-  origin.x=clamp(origin.x+moveX,0,W);
-  origin.y=clamp(origin.y+moveY,0,H);
+  origin.x+=actualX;
+  origin.y+=actualY;
 
-  control.x=clamp(control.x+moveX,0,W);
-  control.y=clamp(control.y+moveY,0,H);
-
-  // 発射方向を更新
-  const x=control.x-origin.x;
-  const y=control.y-origin.y;
-
-  if(Math.hypot(x,y)>1){
-    angle=Math.atan2(y,x)*180/Math.PI;
-  }
- }else if(drag==='block'&&selected>=0){
+  control.x+=actualX;
+  control.y+=actualY;
+}else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
   b.y=clamp(b.y+dy,0,H-b.h);
@@ -671,11 +713,11 @@ $('file').addEventListener('change',e=>{
   origin={x:W*.70,y:H*.60};
 
   // 操作点を初期角度に合わせて配置
-  const distance=630*(W/1179);
-  control={
-   x:clamp(origin.x+Math.cos(rad(angle))*distance,0,W),
-   y:clamp(origin.y+Math.sin(rad(angle))*distance,0,H)
-  };
+const distance=630*(W/1179);
+control={
+ x:origin.x+Math.cos(rad(angle))*distance,
+ y:origin.y+Math.sin(rad(angle))*distance
+};
 
   blocks=[];
   selected=-1;
