@@ -571,15 +571,25 @@ canvas.addEventListener('pointermove',e=>{
   const horizontal=drag==='left'||drag==='right';
   updateWall(drag,horizontal?p.x/W*100:p.y/H*100);
  }else if(drag==='control'){
-  control.x=clamp(p.x,0,W);
-  control.y=clamp(p.y,0,H);
+  // 操作点の移動量を取得
+  const moveX=p.x-last.x;
+  const moveY=p.y-last.y;
 
+  // 発射点と操作点を同じ量だけ移動
+  origin.x=clamp(origin.x+moveX,0,W);
+  origin.y=clamp(origin.y+moveY,0,H);
+
+  control.x=clamp(control.x+moveX,0,W);
+  control.y=clamp(control.y+moveY,0,H);
+
+  // 発射方向を更新
   const x=control.x-origin.x;
   const y=control.y-origin.y;
 
   if(Math.hypot(x,y)>1){
-   angle=Math.atan2(y,x)*180/Math.PI;
+    angle=Math.atan2(y,x)*180/Math.PI;
   }
+}
  }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
