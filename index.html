@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -19,8 +18,7 @@ button{
  background:#233d51;color:#fff;border:1px solid #49677d;
  border-radius:9px;padding:10px;cursor:pointer
 }
-button.on{background:#42d9c7;color:#062b2c}
-button:disabled{opacity:.35;cursor:not-allowed}
+button.on,#lock.locked{background:#42d9c7;color:#062b2c}
 #canvas{
  position:fixed;inset:0;width:100%;height:100%;
  touch-action:none
@@ -28,7 +26,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 #top{
  position:fixed;z-index:3;top:env(safe-area-inset-top);
  left:0;right:0;background:#12283be9;padding:9px;
- display:flex;justify-content:space-between;align-items:center;gap:5px
+ display:flex;justify-content:flex-end;align-items:center;gap:5px
 }
 #top button,#upload{font-size:12px;padding:8px;white-space:nowrap}
 #upload{
@@ -39,18 +37,6 @@ button:disabled{opacity:.35;cursor:not-allowed}
 #file{
  position:absolute;inset:0;width:100%;height:100%;
  opacity:0;cursor:pointer;font-size:100px
-}
-#bounceControl{
- display:flex;align-items:center;gap:6px;
- white-space:nowrap;font-size:12px
-}
-#bounceControl button{
- width:36px;height:36px;padding:0;font-size:20px;
- font-weight:700;display:flex;align-items:center;justify-content:center
-}
-#bounceValue{
- min-width:28px;text-align:center;font-size:18px;
- font-weight:700;color:#42d9c7;font-variant-numeric:tabular-nums
 }
 #drawer{
  position:fixed;z-index:4;bottom:0;left:0;right:0;
@@ -112,12 +98,7 @@ input[type=range]{width:100%;accent-color:#42d9c7}
   <input id="file" type="file" accept="image/*"
    aria-label="画像を選択">
  </label>
- <div id="bounceControl">
-  <span>反射回数</span>
-  <button id="bounceMinus" aria-label="反射回数を減らす">−</button>
-  <span id="bounceValue">3</span>
-  <button id="bouncePlus" aria-label="反射回数を増やす">＋</button>
- </div>
+ <button id="lock">発射点固定</button>
 </header>
 
 <div id="notice"></div>
@@ -125,6 +106,12 @@ input[type=range]{width:100%;accent-color:#42d9c7}
 <div id="drawer" class="closed">
  <button id="toggle">▲ 設定メニューを開く</button>
  <div id="settings">
+  <div class="row">
+   <label for="bounce">反射回数（0〜20）</label>
+   <input id="bounce" type="number" min="0" max="20" value="3">
+  </div>
+  <input id="bounceRange" type="range" min="0" max="20" value="3">
+
   <div class="section">
    <div class="section-title">壁の位置・サイズ</div>
    <div class="wall-grid">
@@ -193,13 +180,12 @@ const DEFAULT_WALL={
 let image=null,imageURL=null;
 let W=1179,H=2556;
 let origin={x:825,y:1534};
-let control={x:825+Math.cos(rad(-45))*630,y:1534+Math.sin(rad(-45))*630};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
 let angle=-45,bounces=3;
-let wallEdit=false,bandOn=true;
+let locked=false,wallEdit=false,bandOn=true;
 let scale=1,ox=0,oy=0;
-let drag=null,pointerId=null,last=null;
+let drag=null,pointerId=null,last=null,pullStart=null;
 let drawerOpen=false,noticeTimer=null;
 
 function notify(message,error=false){
@@ -264,6 +250,16 @@ function setDrawer(open){
 }
 $('toggle').onclick=()=>setDrawer(!drawerOpen);
 
+function syncLock(){
+ $('lock').textContent=locked?'固定解除':'発射点固定';
+ $('lock').classList.toggle('locked',locked);
+}
+$('lock').onclick=()=>{
+ locked=!locked;
+ syncLock();
+ draw();
+};
+
 function syncWallEdit(){
  $('wallEdit').textContent=wallEdit
   ?'壁編集を終了':'壁編集';
@@ -325,7 +321,7 @@ function wallHit(p){
 }
 
 function controlPos(){
- return control;
+ return {x:origin.x,y:origin.y+630*(W/1179)};
 }
 
 function blockHit(p){
@@ -510,17 +506,17 @@ function draw(){
  // 青い円（表示のみ190px）
  ctx.beginPath();
  ctx.arc(origin.x,origin.y,BLUE_CIRCLE_DIAMETER/2,0,Math.PI*2);
- ctx.strokeStyle='#4effe6';
+ ctx.strokeStyle=locked?'#ffd16d':'#4effe6';
  ctx.lineWidth=2/scale;
  ctx.stroke();
 
- // 白い発射点（固定）
+ // 白い発射点（画面上8px）
  ctx.beginPath();
  ctx.arc(origin.x,origin.y,WHITE_DOT_SIZE/(2*scale),0,Math.PI*2);
  ctx.fillStyle='#fff';
  ctx.fill();
 
- // 操作点
+ // 下側の操作丸
  if(!wallEdit){
   const c=controlPos();
   const rr=Math.max(22/scale,R*.54);
@@ -544,19 +540,24 @@ canvas.addEventListener('pointerdown',e=>{
  canvas.setPointerCapture(e.pointerId);
  const p=point(e);
  last=p;
+ pullStart=null;
 
  if(wallEdit){
   drag=wallHit(p);
- }else if(hit(p,controlPos(),
+ }else if(!locked&&hit(p,origin,
+  Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){
+  drag='origin';
+ }else if(!locked&&hit(p,controlPos(),
   Math.max(R*.54,28/scale))){
-  drag='control';
+  drag='origin';
  }else{
   const b=blockHit(p);
   if(b>=0){
    selected=b;
    drag='block';
   }else{
-   drag=null;
+   drag='pull';
+   pullStart=p;
   }
  }
 });
@@ -571,20 +572,19 @@ canvas.addEventListener('pointermove',e=>{
  if(wallEdit&&drag){
   const horizontal=drag==='left'||drag==='right';
   updateWall(drag,horizontal?p.x/W*100:p.y/H*100);
- }else if(drag==='control'){
-  control.x=clamp(p.x,0,W);
-  control.y=clamp(p.y,0,H);
-
-  const x=control.x-origin.x;
-  const y=control.y-origin.y;
-
-  if(Math.hypot(x,y)>1){
-   angle=Math.atan2(y,x)*180/Math.PI;
-  }
+ }else if(drag==='origin'&&!locked){
+  origin.x+=dx;
+  origin.y+=dy;
+  keepOriginVisible();
  }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
   b.y=clamp(b.y+dy,0,H-b.h);
+ }else if(drag==='pull'&&pullStart){
+  const x=p.x-pullStart.x,y=p.y-pullStart.y;
+  if(Math.hypot(x,y)>2){
+   angle=(((Math.atan2(-y,-x)*180/Math.PI+180)%360+360)%360)-180;
+  }
  }
  last=p;
  draw();
@@ -594,22 +594,21 @@ function endDrag(e){
  if(e.pointerId!==pointerId)return;
  pointerId=null;
  drag=null;
+ pullStart=null;
  draw();
 }
 canvas.addEventListener('pointerup',endDrag);
 canvas.addEventListener('pointercancel',endDrag);
 
-// 反射回数（0〜20）
+// 反射回数
 function setBounces(value){
  bounces=clamp(Math.round(Number(value)||0),0,20);
- $('bounceValue').textContent=bounces;
- $('bounceMinus').disabled=bounces<=0;
- $('bouncePlus').disabled=bounces>=20;
+ $('bounce').value=bounces;
+ $('bounceRange').value=bounces;
  draw();
 }
-
-$('bounceMinus').onclick=()=>setBounces(bounces-1);
-$('bouncePlus').onclick=()=>setBounces(bounces+1);
+$('bounce').oninput=e=>setBounces(e.target.value);
+$('bounceRange').oninput=e=>setBounces(e.target.value);
 
 // 判定幅の表示切り替え
 $('bandBtn').onclick=()=>{
@@ -662,18 +661,12 @@ $('file').addEventListener('change',e=>{
 
   // 壁設定は引き継ぐ
   origin={x:W*.70,y:H*.60};
-
-  // 操作点を初期角度に合わせて配置
-  const distance=630*(W/1179);
-  control={
-   x:origin.x+Math.cos(rad(angle))*distance,
-   y:origin.y+Math.sin(rad(angle))*distance
-  };
-
   blocks=[];
   selected=-1;
+  locked=false;
   wallEdit=false;
 
+  syncLock();
   syncWallEdit();
   resize();
   notify('画像読み込み成功：'+W+'×'+H);
@@ -689,9 +682,9 @@ $('file').addEventListener('change',e=>{
 
 // 初期化
 window.addEventListener('resize',resize);
+syncLock();
 syncWallEdit();
 syncWallInputs();
-setBounces(bounces);
 resize();
 
 </script>
