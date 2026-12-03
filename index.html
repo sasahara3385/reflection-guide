@@ -589,7 +589,6 @@ canvas.addEventListener('pointermove',e=>{
   if(Math.hypot(x,y)>1){
     angle=Math.atan2(y,x)*180/Math.PI;
   }
-}
  }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
