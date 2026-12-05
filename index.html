@@ -172,7 +172,6 @@ input[type=number]{
   <div class="section">
    <div class="section-title">ギミック</div>
    <div class="buttons">
-    <button id="bandBtn">判定幅 OFF</button>
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
    </div>
@@ -211,7 +210,7 @@ let visions=[],selectedVision=-1;
 const visionRadius=70;
 let visionBounces=3;
 let angle=-45,bounces=3;
-let wallEdit=false,bandOn=false;
+let wallEdit=false;
 let scale=1,ox=0,oy=0;
 let drag=null,pointerId=null,last=null,pullStart=null;
 let drawerOpen=false,noticeTimer=null;
@@ -362,8 +361,25 @@ function objectControl(o,isBlock=false){
 function lastIndex(a,f){for(let i=a.length-1;i>=0;i--)if(f(a[i]))return i;return -1;}
 function handleHit(p,o,isBlock){return hit(p,objectControl(o,isBlock),Math.max(R*.54,28/scale));}
 function drawHandle(o,isBlock,color,selected){
- const c=objectControl(o,isBlock);ctx.beginPath();ctx.arc(c.x,c.y,Math.max(22/scale,R*.54),0,Math.PI*2);
+ const c=objectControl(o,isBlock),rr=Math.max(22/scale,R*.54)*.8;
+ ctx.save();
+ ctx.beginPath();ctx.arc(c.x,c.y,rr,0,Math.PI*2);
  ctx.fillStyle=color+'22';ctx.fill();ctx.strokeStyle=selected?'#fff':color;ctx.lineWidth=2/scale;ctx.stroke();
+ drawMoveIcon(c,rr);
+ ctx.restore();
+}
+function drawMoveIcon(c,rr){
+ ctx.save();
+ ctx.translate(c.x,c.y);
+ const a=rr*.62,h=rr*.23;
+ ctx.beginPath();
+ ctx.moveTo(-a,0);ctx.lineTo(a,0);ctx.moveTo(0,-a);ctx.lineTo(0,a);
+ ctx.moveTo(-a+h,-h);ctx.lineTo(-a,0);ctx.lineTo(-a+h,h);
+ ctx.moveTo(a-h,-h);ctx.lineTo(a,0);ctx.lineTo(a-h,h);
+ ctx.moveTo(-h,-a+h);ctx.lineTo(0,-a);ctx.lineTo(h,-a+h);
+ ctx.moveTo(-h,a-h);ctx.lineTo(0,a);ctx.lineTo(h,a-h);
+ ctx.lineCap='round';ctx.lineJoin='round';ctx.lineWidth=2/scale;ctx.stroke();
+ ctx.restore();
 }
 function blockHit(p){
  for(let i=blocks.length-1;i>=0;i--){
@@ -523,7 +539,6 @@ function drawVision(path){
   const route=trace(start,first.d,true,visionBounces);
   ctx.beginPath();route.forEach((p,j)=>j?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
   ctx.lineCap='round';ctx.lineJoin='round';
-  if(bandOn){ctx.strokeStyle='rgba(255,210,80,.22)';ctx.lineWidth=COLLISION_DIAMETER;ctx.stroke();}
   ctx.strokeStyle='#ffdb65';ctx.lineWidth=2.5/scale;ctx.stroke();
  });
  visions.forEach((v,i)=>{
@@ -575,11 +590,6 @@ function draw(){
  ctx.lineCap='round';
  ctx.lineJoin='round';
 
- if(bandOn){
-  ctx.strokeStyle='rgba(66,230,209,.22)';
-  ctx.lineWidth=COLLISION_DIAMETER;
-  ctx.stroke();
- }
  ctx.strokeStyle='#fff';
  ctx.lineWidth=2.5/scale;
  ctx.stroke();
@@ -616,6 +626,7 @@ function draw(){
   ctx.strokeStyle='rgba(90,244,229,.55)';
   ctx.lineWidth=2/scale;
   ctx.stroke();
+  drawMoveIcon(c,rr);
  }
  ctx.restore();
 }
@@ -740,14 +751,6 @@ function setVisionBounces(value){
 bindBounceHold($('visionMinus'),-1,()=>visionBounces,setVisionBounces);
 bindBounceHold($('visionPlus'),1,()=>visionBounces,setVisionBounces);
 
-// 判定幅の表示切り替え
-$('bandBtn').onclick=()=>{
- bandOn=!bandOn;
- $('bandBtn').classList.toggle('on',bandOn);
- $('bandBtn').textContent=bandOn?'判定幅 ON':'判定幅 OFF';
- draw();
-};
-
 // ブロック操作
 $('addBlock').onclick=()=>{
  const s=W*.09;
@@ -770,8 +773,12 @@ $('removeBlock').onclick=()=>{
 
 $('addVision').onclick=()=>{
  const r=rect();if(Math.min(r.w,r.h)<2*visionRadius){notify("壁が狭すぎます",true);return;}
- const v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
- keepVision(v);visions.push(v);selectedVision=visions.length-1;selected=-1;setDrawer(false);draw();
+ const count=visions.length===0?2:1;
+ for(let i=0;i<count;i++){
+  const v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
+  keepVision(v);visions.push(v);
+ }
+ selectedVision=visions.length-1;selected=-1;setDrawer(false);draw();
 };
 $('removeVision').onclick=()=>{
  if(selectedVision<0){notify('削除するベースを選択してください');return;}
@@ -784,7 +791,6 @@ $('file').addEventListener('change',e=>{
 
  const url=URL.createObjectURL(file);
  const im=new Image();
- notify('画像を読み込み中：'+file.name);
 
  im.onload=()=>{
   if(!im.naturalWidth||!im.naturalHeight){
@@ -809,7 +815,6 @@ $('file').addEventListener('change',e=>{
 
   syncWallEdit();
   resize();
-  notify('画像読み込み成功：'+W+'×'+H);
  };
 
  im.onerror=()=>{
