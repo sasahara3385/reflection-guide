@@ -497,7 +497,7 @@ function firstVision(path){
   const d={x:(b.x-a.x)/len,y:(b.y-a.y)/len};
   let best=null;
   visions.forEach((v,j)=>{
-   const x=a.x-v.x,y=a.y-v.y,r=visionRadius+R;
+   const x=a.x-v.x,y=a.y-v.y,r=visionRadius;
    const c=x*x+y*y-r*r,k=x*d.x+y*d.y,disc=k*k-c;
    const t=c<=0?0:disc>=0?-k-Math.sqrt(disc):Infinity;
    if(t>=0&&t<=len&&(!best||t<best.t))best={index:j,t,d};
