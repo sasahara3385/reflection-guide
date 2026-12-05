@@ -45,6 +45,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 }
 #bounceControl button{
  width:36px;height:36px;padding:0;font-size:20px;
+ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
  font-weight:700;display:flex;align-items:center;justify-content:center
 }
 #bounceValue{
@@ -192,13 +193,12 @@ const DEFAULT_WALL={
 let image=null,imageURL=null;
 let W=1179,H=2556;
 let origin={x:825,y:1534};
-let control={x:825+Math.cos(rad(-45))*630,y:1534+Math.sin(rad(-45))*630};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
 let angle=-45,bounces=3;
 let wallEdit=false,bandOn=true;
 let scale=1,ox=0,oy=0;
-let drag=null,pointerId=null,last=null;
+let drag=null,pointerId=null,last=null,pullStart=null;
 let drawerOpen=false,noticeTimer=null;
 
 function notify(message,error=false){
@@ -231,32 +231,14 @@ function hit(p,c,r){
  return Math.hypot(p.x-c.x,p.y-c.y)<=r;
 }
 
-function keepPointsVisible(){
+function keepOriginVisible(){
  const r=rect();
-
- // 壁の内側に収める範囲
  const minX=r.x+R,maxX=r.x+r.w-R;
  const minY=r.y+R,maxY=r.y+r.h-R;
-
- // 発射点と操作点の両方を収められる移動範囲
- const minMoveX=Math.max(minX-origin.x,minX-control.x);
- const maxMoveX=Math.min(maxX-origin.x,maxX-control.x);
-
- const minMoveY=Math.max(minY-origin.y,minY-control.y);
- const maxMoveY=Math.min(maxY-origin.y,maxY-control.y);
-
- // 2点を同じ量だけ移動
- if(minMoveX<=maxMoveX){
-  const dx=clamp(0,minMoveX,maxMoveX);
-  origin.x+=dx;
-  control.x+=dx;
- }
-
- if(minMoveY<=maxMoveY){
-  const dy=clamp(0,minMoveY,maxMoveY);
-  origin.y+=dy;
-  control.y+=dy;
- }
+ origin.x=maxX>=minX
+  ?clamp(origin.x,minX,maxX):r.x+r.w/2;
+ origin.y=maxY>=minY
+  ?clamp(origin.y,minY,maxY):r.y+r.h/2;
 }
 
 function resize(){
@@ -268,7 +250,7 @@ function resize(){
  scale=Math.min(vw/W,vh/H);
  ox=(vw-W*scale)/2;
  oy=(vh-H*scale)/2;
- keepPointsVisible();
+ keepOriginVisible();
  draw();
 }
 
@@ -297,12 +279,14 @@ function syncWallInputs(){
 function updateWall(side,value){
  const v=Number(value);
  if(!Number.isFinite(v))return;
- if(side==='left')wall.left=clamp(v,0,wall.right-2);
- if(side==='right')wall.right=clamp(v,wall.left+2,100);
- if(side==='top')wall.top=clamp(v,0,wall.bottom-2);
- if(side==='bottom')wall.bottom=clamp(v,wall.top+2,100);
+ const gapX=Math.min(100,Math.max(2,(2*R+1)/W*100));
+ const gapY=Math.min(100,Math.max(2,(2*R+1)/H*100));
+ if(side==='left')wall.left=clamp(v,0,Math.max(0,wall.right-gapX));
+ if(side==='right')wall.right=clamp(v,Math.min(100,wall.left+gapX),100);
+ if(side==='top')wall.top=clamp(v,0,Math.max(0,wall.bottom-gapY));
+ if(side==='bottom')wall.bottom=clamp(v,Math.min(100,wall.top+gapY),100);
  syncWallInputs();
- keepPointsVisible();
+ keepOriginVisible();
  draw();
 }
 
@@ -321,7 +305,7 @@ $('wallEdit').onclick=()=>{
 $('wallReset').onclick=()=>{
  wall={...DEFAULT_WALL};
  syncWallInputs();
- keepPointsVisible();
+ keepOriginVisible();
  draw();
 };
 
@@ -342,7 +326,7 @@ function wallHit(p){
 }
 
 function controlPos(){
- return control;
+ return {x:origin.x,y:origin.y+630*(W/1179)};
 }
 
 function blockHit(p){
@@ -561,19 +545,23 @@ canvas.addEventListener('pointerdown',e=>{
  canvas.setPointerCapture(e.pointerId);
  const p=point(e);
  last=p;
+ pullStart=null;
 
  if(wallEdit){
   drag=wallHit(p);
  }else if(hit(p,controlPos(),
   Math.max(R*.54,28/scale))){
   drag='control';
+ }else if(hit(p,origin,Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){
+  drag=null;
  }else{
   const b=blockHit(p);
   if(b>=0){
    selected=b;
    drag='block';
   }else{
-   drag=null;
+   drag='pull';
+   pullStart=p;
   }
  }
 });
@@ -589,52 +577,18 @@ canvas.addEventListener('pointermove',e=>{
   const horizontal=drag==='left'||drag==='right';
   updateWall(drag,horizontal?p.x/W*100:p.y/H*100);
  }else if(drag==='control'){
-  // ドラッグによる移動量
-  const moveX=dx;
-  const moveY=dy;
-
-  const r=rect();
-
-  // 発射点・操作点が壁を越えない範囲
-  const minX=r.x+R,maxX=r.x+r.w-R;
-  const minY=r.y+R,maxY=r.y+r.h-R;
-
-  // 2点を同時に移動できる範囲を計算
-  const minMoveX=Math.max(
-   minX-origin.x,
-   minX-control.x
-  );
-  const maxMoveX=Math.min(
-   maxX-origin.x,
-   maxX-control.x
-  );
-
-  const minMoveY=Math.max(
-   minY-origin.y,
-   minY-control.y
-  );
-  const maxMoveY=Math.min(
-   maxY-origin.y,
-   maxY-control.y
-  );
-
-  // 移動量を制限
-  const actualX=minMoveX<=maxMoveX
-   ?clamp(moveX,minMoveX,maxMoveX):0;
-
-  const actualY=minMoveY<=maxMoveY
-   ?clamp(moveY,minMoveY,maxMoveY):0;
-
-  // 発射点と操作点を同じ量だけ移動
-  origin.x+=actualX;
-  origin.y+=actualY;
-
-  control.x+=actualX;
-  control.y+=actualY;
-}else if(drag==='block'&&selected>=0){
+  origin.x+=dx;
+  origin.y+=dy;
+  keepOriginVisible();
+ }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
   b.y=clamp(b.y+dy,0,H-b.h);
+ }else if(drag==='pull'&&pullStart){
+  const x=p.x-pullStart.x,y=p.y-pullStart.y;
+  if(Math.hypot(x,y)>2){
+   angle=(((Math.atan2(-y,-x)*180/Math.PI+180)%360+360)%360)-180;
+  }
  }
  last=p;
  draw();
@@ -644,6 +598,7 @@ function endDrag(e){
  if(e.pointerId!==pointerId)return;
  pointerId=null;
  drag=null;
+ pullStart=null;
  draw();
 }
 canvas.addEventListener('pointerup',endDrag);
@@ -657,8 +612,44 @@ function setBounces(value){
  $('bouncePlus').disabled=bounces>=20;
  draw();
 }
-$('bounceMinus').onclick=()=>setBounces(bounces-1);
-$('bouncePlus').onclick=()=>setBounces(bounces+1);
+// タップ・長押しによる反射回数の変更
+function bindBounceHold(button,step){
+ let delay=null,repeat=null,active=null;
+ function stop(){
+  clearTimeout(delay);
+  clearInterval(repeat);
+  delay=repeat=null;
+  active=null;
+ }
+ function change(){
+  setBounces(bounces+step);
+  if(button.disabled)stop();
+ }
+ button.addEventListener('pointerdown',e=>{
+  if(e.button!==0||button.disabled||active!==null)return;
+  e.preventDefault();
+  active=e.pointerId;
+  button.setPointerCapture(e.pointerId);
+  change();
+  if(active===null)return;
+  delay=setTimeout(()=>{
+   change();
+   if(active!==null)repeat=setInterval(change,80);
+  },400);
+ });
+ for(const type of ['pointerup','pointercancel','lostpointercapture']){
+  button.addEventListener(type,e=>{if(e.pointerId===active)stop();});
+ }
+ // キーボード・支援技術からのクリックにも対応
+ button.addEventListener('click',e=>{
+  if(e.detail===0&&!button.disabled)change();
+ });
+ button.addEventListener('contextmenu',e=>e.preventDefault());
+ window.addEventListener('blur',stop);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
+}
+bindBounceHold($('bounceMinus'),-1);
+bindBounceHold($('bouncePlus'),1);
 
 // 判定幅の表示切り替え
 $('bandBtn').onclick=()=>{
@@ -711,13 +702,6 @@ $('file').addEventListener('change',e=>{
 
   // 壁設定は引き継ぐ
   origin={x:W*.70,y:H*.60};
-
-  // 操作点を初期角度に合わせて配置
-const distance=630*(W/1179);
-control={
- x:origin.x+Math.cos(rad(angle))*distance,
- y:origin.y+Math.sin(rad(angle))*distance
-};
 
   blocks=[];
   selected=-1;
