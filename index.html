@@ -170,12 +170,14 @@ input[type=number]{
   </div>
 
   <div class="section">
-   <div class="section-title">表示・ブロック</div>
+   <div class="section-title">ギミック</div>
    <div class="buttons">
-    <button id="bandBtn" class="on">判定幅 ON</button>
+    <button id="bandBtn">判定幅 OFF</button>
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
    </div>
+   <div class="row"><label for="visionRadius">ビジョンベース半径（画像px）</label><input id="visionRadius" type="number" min="1" step="1" value="45"></div>
+   <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
   </div>
  </div>
 </div>
@@ -205,8 +207,9 @@ let W=1179,H=2556;
 let origin={x:825,y:1534};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
+let visions=[],selectedVision=-1,visionRadius=45;
 let angle=-45,bounces=3;
-let wallEdit=false,bandOn=true;
+let wallEdit=false,bandOn=false;
 let scale=1,ox=0,oy=0;
 let drag=null,pointerId=null,last=null,pullStart=null;
 let drawerOpen=false,noticeTimer=null;
@@ -261,6 +264,7 @@ function resize(){
  ox=(vw-W*scale)/2;
  oy=(vh-H*scale)/2;
  keepOriginVisible();
+ visions.forEach(keepVision);
  draw();
 }
 
@@ -297,6 +301,7 @@ function updateWall(side,value){
  if(side==='bottom')wall.bottom=clamp(v,Math.min(100,wall.top+gapY),100);
  syncWallInputs();
  keepOriginVisible();
+ visions.forEach(keepVision);
  draw();
 }
 
@@ -316,6 +321,7 @@ $('wallReset').onclick=()=>{
  wall={...DEFAULT_WALL};
  syncWallInputs();
  keepOriginVisible();
+ visions.forEach(keepVision);
  draw();
 };
 
@@ -380,19 +386,19 @@ function collision(p,d,box){
 }
 
 // 壁・ブロックとの反射計算
-function trace(){
+function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(angle))},ignoreBlocks=false){
  const r=rect();
  const left=r.x+R,right=r.x+r.w-R;
  const top=r.y+R,bottom=r.y+r.h-R;
- const path=[{...origin}];
+ const path=[{...start}];
 
  if(right<=left||bottom<=top)return path;
 
  let p={
-  x:clamp(origin.x,left,right),
-  y:clamp(origin.y,top,bottom)
+  x:clamp(start.x,left,right),
+  y:clamp(start.y,top,bottom)
  };
- let d={x:Math.cos(rad(angle)),y:Math.sin(rad(angle))};
+ let d={...direction};
  let count=0;
 
  // 壁に接した状態から外向きに発射
@@ -435,7 +441,7 @@ function trace(){
    if(!best||t<best.t)best={t,nx,ny};
   }
 
-  for(const b of blocks){
+  for(const b of (ignoreBlocks?[]:blocks)){
    const expanded={
     x:b.x-R,y:b.y-R,w:b.w+2*R,h:b.h+2*R
    };
@@ -461,6 +467,51 @@ function trace(){
   p={x:q.x+d.x*EPS,y:q.y+d.y*EPS};
  }
  return path;
+}
+
+// 最初の接触を軌道の順番と円への進入距離で特定
+function firstVision(path){
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],len=Math.hypot(b.x-a.x,b.y-a.y);
+  if(len<1e-9)continue;
+  const d={x:(b.x-a.x)/len,y:(b.y-a.y)/len};
+  let best=null;
+  visions.forEach((v,j)=>{
+   const x=a.x-v.x,y=a.y-v.y,r=visionRadius+R;
+   const c=x*x+y*y-r*r,k=x*d.x+y*d.y,disc=k*k-c;
+   const t=c<=0?0:disc>=0?-k-Math.sqrt(disc):Infinity;
+   if(t>=0&&t<=len&&(!best||t<best.t))best={index:j,t,d};
+  });
+  if(best)return best;
+ }
+ return null;
+}
+function visionHit(p){
+ for(let i=visions.length-1;i>=0;i--)if(hit(p,visions[i],Math.max(visionRadius,24/scale)))return i;
+ return -1;
+}
+function keepVision(v){
+ const r=rect();
+ v.x=clamp(v.x,r.x+R,r.x+r.w-R);
+ v.y=clamp(v.y,r.y+R,r.y+r.h-R);
+}
+function drawVision(path){
+ const first=firstVision(path);
+ if(first)visions.forEach((v,i)=>{
+  if(i===first.index)return;
+  const start={...v};keepVision(start);
+  const route=trace(start,first.d,true);
+  ctx.beginPath();route.forEach((p,j)=>j?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
+  ctx.lineCap='round';ctx.lineJoin='round';
+  if(bandOn){ctx.strokeStyle='rgba(255,210,80,.22)';ctx.lineWidth=COLLISION_DIAMETER;ctx.stroke();}
+  ctx.strokeStyle='#ffdb65';ctx.lineWidth=2.5/scale;ctx.stroke();
+ });
+ visions.forEach((v,i)=>{
+  ctx.beginPath();ctx.arc(v.x,v.y,visionRadius,0,Math.PI*2);
+  ctx.fillStyle=first?.index===i?'rgba(100,255,150,.45)':'rgba(255,210,80,.20)';ctx.fill();
+  ctx.strokeStyle=i===selectedVision?'#fff':first?.index===i?'#79ffab':'#ffdb65';ctx.lineWidth=2/scale;ctx.stroke();
+  ctx.fillStyle='#fff';ctx.font=`bold ${12/scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('V'+(i+1),v.x,v.y);
+ });
 }
 
 function draw(){
@@ -495,6 +546,7 @@ function draw(){
 
  // 軌道
  const path=trace();
+ drawVision(path);
  ctx.beginPath();
  path.forEach((p,i)=>{
   if(i===0)ctx.moveTo(p.x,p.y);
@@ -565,8 +617,11 @@ canvas.addEventListener('pointerdown',e=>{
  }else if(hit(p,origin,Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){
   drag=null;
  }else{
+  const v=visionHit(p);
   const b=blockHit(p);
-  if(b>=0){
+  if(v>=0){selectedVision=v;selected=-1;drag='vision';
+  }else if(b>=0){
+   selectedVision=-1;
    selected=b;
    drag='block';
   }else{
@@ -590,6 +645,8 @@ canvas.addEventListener('pointermove',e=>{
   origin.x+=dx;
   origin.y+=dy;
   keepOriginVisible();
+ }else if(drag==='vision'&&selectedVision>=0){
+  const v=visions[selectedVision];v.x+=dx;v.y+=dy;keepVision(v);
  }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
   b.x=clamp(b.x+dx,0,W-b.w);
@@ -688,6 +745,18 @@ $('removeBlock').onclick=()=>{
  draw();
 };
 
+$('visionRadius').onchange=e=>{
+ const n=Number(e.target.value);if(Number.isFinite(n)&&n>0)visionRadius=n;
+ e.target.value=visionRadius;draw();
+};
+$('addVision').onclick=()=>{
+ const r=rect(),v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
+ keepVision(v);visions.push(v);selectedVision=visions.length-1;selected=-1;setDrawer(false);draw();
+};
+$('removeVision').onclick=()=>{
+ if(selectedVision<0){notify('削除するベースを選択してください');return;}
+ visions.splice(selectedVision,1);selectedVision=-1;draw();
+};
 // 画像選択
 $('file').addEventListener('change',e=>{
  const file=e.target.files?.[0];
@@ -714,6 +783,7 @@ $('file').addEventListener('change',e=>{
   origin={x:W*.70,y:H*.60};
 
   blocks=[];
+  visions=[];selectedVision=-1;
   selected=-1;
   wallEdit=false;
 
