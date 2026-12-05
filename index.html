@@ -100,6 +100,16 @@ input[type=range]{width:100%;accent-color:#42d9c7}
  font-size:12px;display:none;pointer-events:none
 }
 #notice.error{background:#6b2731ed;color:#fff}
+/* iOS: prevent accidental selection and long-press menus */
+html,body,body *{
+ -webkit-user-select:none;
+ user-select:none;
+ -webkit-touch-callout:none;
+}
+input[type=number]{
+ -webkit-user-select:text;
+ user-select:text;
+}
 </style>
 </head>
 <body>
@@ -727,6 +737,14 @@ syncWallInputs();
 setBounces(bounces);
 resize();
 
+// Prevent selection outside editable wall fields.
+document.addEventListener('selectstart',e=>{
+ if(!e.target.closest?.('input[type=number]'))e.preventDefault();
+});
+document.addEventListener('contextmenu',e=>{
+ if(!e.target.closest?.('input[type=number]'))e.preventDefault();
+});
+document.addEventListener('dragstart',e=>e.preventDefault());
 </script>
 </body>
 </html>
