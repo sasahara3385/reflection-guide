@@ -39,16 +39,16 @@ button:disabled{opacity:.35;cursor:not-allowed}
  position:absolute;inset:0;width:100%;height:100%;
  opacity:0;cursor:pointer;font-size:100px
 }
-#bounceControl{
+#bounceControl,#visionBounceControl{
  display:flex;align-items:center;gap:6px;
  white-space:nowrap;font-size:12px
 }
-#bounceControl button{
+#bounceControl button,#visionBounceControl button{
  width:36px;height:36px;padding:0;font-size:20px;
  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
  font-weight:700;display:flex;align-items:center;justify-content:center
 }
-#bounceValue{
+#bounceValue,#visionValue{
  min-width:28px;text-align:center;font-size:18px;
  font-weight:700;color:#42d9c7;font-variant-numeric:tabular-nums
 }
@@ -176,7 +176,7 @@ input[type=number]{
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
    </div>
-   <div class="row"><label for="visionRadius">ビジョンベース半径（画像px）</label><input id="visionRadius" type="number" min="1" step="1" value="45"></div>
+   <div class="row"><label>ビジョンベース反射回数</label><div id="visionBounceControl"><button id="visionMinus" aria-label="分身の反射回数を減らす">−</button><span id="visionValue">3</span><button id="visionPlus" aria-label="分身の反射回数を増やす">＋</button></div></div>
    <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
   </div>
  </div>
@@ -207,7 +207,9 @@ let W=1179,H=2556;
 let origin={x:825,y:1534};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
-let visions=[],selectedVision=-1,visionRadius=45;
+let visions=[],selectedVision=-1;
+const visionRadius=70;
+let visionBounces=3;
 let angle=-45,bounces=3;
 let wallEdit=false,bandOn=false;
 let scale=1,ox=0,oy=0;
@@ -265,6 +267,7 @@ function resize(){
  oy=(vh-H*scale)/2;
  keepOriginVisible();
  visions.forEach(keepVision);
+ blocks.forEach(keepBlock);
  draw();
 }
 
@@ -293,8 +296,10 @@ function syncWallInputs(){
 function updateWall(side,value){
  const v=Number(value);
  if(!Number.isFinite(v))return;
- const gapX=Math.min(100,Math.max(2,(2*R+1)/W*100));
- const gapY=Math.min(100,Math.max(2,(2*R+1)/H*100));
+ const minW=Math.max(2*R+1,visions.length?2*visionRadius:0,...blocks.map(b=>b.w));
+ const minH=Math.max(2*R+1,visions.length?2*visionRadius:0,...blocks.map(b=>b.h));
+ const gapX=Math.min(100,Math.max(2,minW/W*100));
+ const gapY=Math.min(100,Math.max(2,minH/H*100));
  if(side==='left')wall.left=clamp(v,0,Math.max(0,wall.right-gapX));
  if(side==='right')wall.right=clamp(v,Math.min(100,wall.left+gapX),100);
  if(side==='top')wall.top=clamp(v,0,Math.max(0,wall.bottom-gapY));
@@ -302,6 +307,7 @@ function updateWall(side,value){
  syncWallInputs();
  keepOriginVisible();
  visions.forEach(keepVision);
+ blocks.forEach(keepBlock);
  draw();
 }
 
@@ -318,10 +324,12 @@ $('wallEdit').onclick=()=>{
 };
 
 $('wallReset').onclick=()=>{
- wall={...DEFAULT_WALL};
+ const old=wall;wall={...DEFAULT_WALL};
+ const r=rect();if((visions.length&&Math.min(r.w,r.h)<2*visionRadius)||blocks.some(b=>b.w>r.w||b.h>r.h)){wall=old;notify("ギミックが収まらないため壁をリセットできません",true);return;}
  syncWallInputs();
  keepOriginVisible();
  visions.forEach(keepVision);
+ blocks.forEach(keepBlock);
  draw();
 };
 
@@ -345,6 +353,18 @@ function controlPos(){
  return {x:origin.x,y:origin.y+630*(W/1179)};
 }
 
+function keepBlock(b){
+ const r=rect();b.x=clamp(b.x,r.x,r.x+r.w-b.w);b.y=clamp(b.y,r.y,r.y+r.h-b.h);
+}
+function objectControl(o,isBlock=false){
+ return {x:o.x+(isBlock?o.w/2:0),y:o.y+(isBlock?o.h/2:0)+630*(W/1179)};
+}
+function lastIndex(a,f){for(let i=a.length-1;i>=0;i--)if(f(a[i]))return i;return -1;}
+function handleHit(p,o,isBlock){return hit(p,objectControl(o,isBlock),Math.max(R*.54,28/scale));}
+function drawHandle(o,isBlock,color,selected){
+ const c=objectControl(o,isBlock);ctx.beginPath();ctx.arc(c.x,c.y,Math.max(22/scale,R*.54),0,Math.PI*2);
+ ctx.fillStyle=color+'22';ctx.fill();ctx.strokeStyle=selected?'#fff':color;ctx.lineWidth=2/scale;ctx.stroke();
+}
 function blockHit(p){
  for(let i=blocks.length-1;i>=0;i--){
   const b=blocks[i];
@@ -386,7 +406,7 @@ function collision(p,d,box){
 }
 
 // 壁・ブロックとの反射計算
-function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(angle))},ignoreBlocks=false){
+function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(angle))},ignoreBlocks=false,limit=bounces){
  const r=rect();
  const left=r.x+R,right=r.x+r.w-R;
  const top=r.y+R,bottom=r.y+r.h-R;
@@ -412,7 +432,7 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
  if(touchX||touchY){
   if(touchX)d.x=-d.x;
   if(touchY)d.y=-d.y;
-  if(++count>bounces)return path;
+  if(++count>limit)return path;
  }
 
  p={
@@ -456,7 +476,7 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
    y:p.y+d.y*best.t
   };
   path.push(q);
-  if(count>=bounces)break;
+  if(count>=limit)break;
   count++;
 
   const dot=d.x*best.nx+d.y*best.ny;
@@ -492,15 +512,15 @@ function visionHit(p){
 }
 function keepVision(v){
  const r=rect();
- v.x=clamp(v.x,r.x+R,r.x+r.w-R);
- v.y=clamp(v.y,r.y+R,r.y+r.h-R);
+ v.x=clamp(v.x,r.x+visionRadius,r.x+r.w-visionRadius);
+ v.y=clamp(v.y,r.y+visionRadius,r.y+r.h-visionRadius);
 }
 function drawVision(path){
  const first=firstVision(path);
  if(first)visions.forEach((v,i)=>{
   if(i===first.index)return;
   const start={...v};keepVision(start);
-  const route=trace(start,first.d,true);
+  const route=trace(start,first.d,true,visionBounces);
   ctx.beginPath();route.forEach((p,j)=>j?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
   ctx.lineCap='round';ctx.lineJoin='round';
   if(bandOn){ctx.strokeStyle='rgba(255,210,80,.22)';ctx.lineWidth=COLLISION_DIAMETER;ctx.stroke();}
@@ -510,7 +530,7 @@ function drawVision(path){
   ctx.beginPath();ctx.arc(v.x,v.y,visionRadius,0,Math.PI*2);
   ctx.fillStyle=first?.index===i?'rgba(100,255,150,.45)':'rgba(255,210,80,.20)';ctx.fill();
   ctx.strokeStyle=i===selectedVision?'#fff':first?.index===i?'#79ffab':'#ffdb65';ctx.lineWidth=2/scale;ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font=`bold ${12/scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('V'+(i+1),v.x,v.y);
+
  });
 }
 
@@ -585,6 +605,8 @@ function draw(){
 
  // 操作点
  if(!wallEdit){
+  blocks.forEach((b,i)=>drawHandle(b,true,'#ffbc55',i===selected));
+  visions.forEach((v,i)=>drawHandle(v,false,'#ffdb65',i===selectedVision));
   const c=controlPos();
   const rr=Math.max(22/scale,R*.54);
   ctx.beginPath();
@@ -611,24 +633,18 @@ canvas.addEventListener('pointerdown',e=>{
 
  if(wallEdit){
   drag=wallHit(p);
- }else if(hit(p,controlPos(),
-  Math.max(R*.54,28/scale))){
-  drag='control';
- }else if(hit(p,origin,Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){
-  drag=null;
  }else{
-  const v=visionHit(p);
-  const b=blockHit(p);
-  if(v>=0){selectedVision=v;selected=-1;drag='vision';
-  }else if(b>=0){
-   selectedVision=-1;
-   selected=b;
-   drag='block';
-  }else{
-   drag='pull';
-   pullStart=p;
-  }
+  const v=lastIndex(visions,o=>handleHit(p,o,false));
+  const b=lastIndex(blocks,o=>handleHit(p,o,true));
+  if(v>=0){selectedVision=v;selected=-1;drag='vision';}
+  else if(b>=0){selected=b;selectedVision=-1;drag='block';}
+  else if(hit(p,controlPos(),Math.max(R*.54,28/scale))){drag='control';}
+  else if(hit(p,origin,Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){drag=null;}
+  else if(visionHit(p)>=0){selectedVision=visionHit(p);selected=-1;drag=null;}
+  else if(blockHit(p)>=0){selected=blockHit(p);selectedVision=-1;drag=null;}
+  else{drag='pull';pullStart=p;}
  }
+ draw();
 });
 
 canvas.addEventListener('pointermove',e=>{
@@ -649,8 +665,7 @@ canvas.addEventListener('pointermove',e=>{
   const v=visions[selectedVision];v.x+=dx;v.y+=dy;keepVision(v);
  }else if(drag==='block'&&selected>=0){
   const b=blocks[selected];
-  b.x=clamp(b.x+dx,0,W-b.w);
-  b.y=clamp(b.y+dy,0,H-b.h);
+  b.x+=dx;b.y+=dy;keepBlock(b);
  }else if(drag==='pull'&&pullStart){
   const x=p.x-pullStart.x,y=p.y-pullStart.y;
   if(Math.hypot(x,y)>2){
@@ -680,7 +695,7 @@ function setBounces(value){
  draw();
 }
 // タップ・長押しによる反射回数の変更
-function bindBounceHold(button,step){
+function bindBounceHold(button,step,get=()=>bounces,set=setBounces){
  let delay=null,repeat=null,active=null;
  function stop(){
   clearTimeout(delay);
@@ -689,7 +704,7 @@ function bindBounceHold(button,step){
   active=null;
  }
  function change(){
-  setBounces(bounces+step);
+  set(get()+step);
   if(button.disabled)stop();
  }
  button.addEventListener('pointerdown',e=>{
@@ -717,6 +732,13 @@ function bindBounceHold(button,step){
 }
 bindBounceHold($('bounceMinus'),-1);
 bindBounceHold($('bouncePlus'),1);
+function setVisionBounces(value){
+ visionBounces=clamp(Math.round(Number(value)||0),0,10);
+ $('visionValue').textContent=visionBounces;
+ $('visionMinus').disabled=visionBounces===0;$('visionPlus').disabled=visionBounces===10;draw();
+}
+bindBounceHold($('visionMinus'),-1,()=>visionBounces,setVisionBounces);
+bindBounceHold($('visionPlus'),1,()=>visionBounces,setVisionBounces);
 
 // 判定幅の表示切り替え
 $('bandBtn').onclick=()=>{
@@ -729,7 +751,8 @@ $('bandBtn').onclick=()=>{
 // ブロック操作
 $('addBlock').onclick=()=>{
  const s=W*.09;
- blocks.push({x:W/2-s/2,y:H/2-s/2,w:s,h:s});
+ const r=rect();if(s>r.w||s>r.h){notify("壁が狭すぎます",true);return;}
+ const b={x:r.x+r.w/2-s/2,y:r.y+r.h/2-s/2,w:s,h:s};keepBlock(b);blocks.push(b);selectedVision=-1;
  selected=blocks.length-1;
  setDrawer(false);
  draw();
@@ -745,12 +768,9 @@ $('removeBlock').onclick=()=>{
  draw();
 };
 
-$('visionRadius').onchange=e=>{
- const n=Number(e.target.value);if(Number.isFinite(n)&&n>0)visionRadius=n;
- e.target.value=visionRadius;draw();
-};
 $('addVision').onclick=()=>{
- const r=rect(),v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
+ const r=rect();if(Math.min(r.w,r.h)<2*visionRadius){notify("壁が狭すぎます",true);return;}
+ const v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
  keepVision(v);visions.push(v);selectedVision=visions.length-1;selected=-1;setDrawer(false);draw();
 };
 $('removeVision').onclick=()=>{
@@ -805,6 +825,7 @@ window.addEventListener('resize',resize);
 syncWallEdit();
 syncWallInputs();
 setBounces(bounces);
+setVisionBounces(visionBounces);
 resize();
 
 // Prevent selection outside editable wall fields.
