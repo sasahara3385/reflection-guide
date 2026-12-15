@@ -80,7 +80,6 @@ input[type=number]{
  width:88px;background:#0b1e2d;color:#fff;
  border:1px solid #537388;border-radius:7px;padding:8px
 }
-input[type=range]{width:100%;accent-color:#42d9c7}
 .buttons{display:flex;gap:6px;margin:12px 0}
 .buttons button{flex:1;min-width:0;font-size:12px;padding:10px 3px}
 .section{border-top:1px solid #395268;padding-top:10px;margin-top:14px}
@@ -110,6 +109,9 @@ input[type=number]{
  -webkit-user-select:text;
  user-select:text;
 }
+#paintActions{position:fixed;z-index:5;top:calc(env(safe-area-inset-top) + 65px);right:10px;display:flex;gap:8px}
+#paintActions[hidden]{display:none}
+#finishPaint{background:#42d9c7;color:#062b2c}
 </style>
 </head>
 <body>
@@ -130,7 +132,11 @@ input[type=number]{
  </label>
 </header>
 
-<div id="notice"></div><button id="finishPaint" style="display:none;position:fixed;top:80px;right:10px;z-index:5">配置完了</button>
+<div id="notice"></div>
+<div id="paintActions" hidden>
+ <button id="undoPaint">1つ戻す</button>
+ <button id="finishPaint">配置完了</button>
+</div>
 
 <div id="drawer" class="closed">
  <button id="toggle">▲ 設定メニューを開く</button>
@@ -174,8 +180,8 @@ input[type=number]{
    <div class="buttons">
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
-    <button id="paintBlock">一括配置</button><button id="undoPaint">1つ戻す</button>
-   </div><div class="buttons"><button id="addReflector">＋反射判定</button><button id="removeReflector">判定削除</button>
+    <button id="paintBlock">一括配置</button>
+   </div><div class="buttons"><button id="addReflector">＋円形反射判定</button><button id="removeReflector">円形判定削除</button>
    </div>
    <div class="row"><label>ビジョンベース反射回数</label><div id="visionBounceControl"><button id="visionMinus" aria-label="分身の反射回数を減らす">−</button><span id="visionValue">3</span><button id="visionPlus" aria-label="分身の反射回数を増やす">＋</button></div></div>
    <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
@@ -210,6 +216,7 @@ let origin={x:825,y:1534};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
 let reflectors=[],selectedReflector=-1,paintMode=false,paintLast=null;
+let paintStart=0;
 const fingers=new Map();let pinch=null;
 let visions=[],selectedVision=-1;
 const visionRadius=70;
@@ -363,9 +370,31 @@ function controlPos(){
  return {x:origin.x,y:origin.y+630*(W/1179)};
 }
 
+function resizePos(v){return {x:v.x+v.r*Math.SQRT1_2,y:v.y-v.r*Math.SQRT1_2};}
+function drawResize(v){const p=resizePos(v),r=12/scale;ctx.save();ctx.translate(p.x,p.y);ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fillStyle="#193547";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2/scale;ctx.stroke();ctx.beginPath();ctx.moveTo(-r*.48,r*.48);ctx.lineTo(r*.48,-r*.48);ctx.moveTo(-r*.48,0);ctx.lineTo(-r*.48,r*.48);ctx.lineTo(0,r*.48);ctx.moveTo(0,-r*.48);ctx.lineTo(r*.48,-r*.48);ctx.lineTo(r*.48,0);ctx.stroke();ctx.restore();}
 function keepReflector(v){const r=rect();v.r=clamp(v.r,Math.min(20,r.w/2,r.h/2),Math.min(r.w,r.h)/2);v.x=clamp(v.x,r.x+v.r,r.x+r.w-v.r);v.y=clamp(v.y,r.y+v.r,r.y+r.h-v.r);}
-function setPaint(on){paintMode=on;paintLast=null;$('finishPaint').style.display=on?'block':'none';$('paintBlock').classList.toggle('on',on);if(on){wallEdit=false;syncWallEdit();setDrawer(false);}draw();}
-function placeBlock(p){const r=rect(),s=W*.09;if(s>r.w||s>r.h||p.x<r.x||p.x>r.x+r.w||p.y<r.y||p.y>r.y+r.h)return;const b={x:p.x-s/2,y:p.y-s/2,w:s,h:s};keepBlock(b);if(blocks.some(o=>Math.abs(o.x-b.x)<s-EPS&&Math.abs(o.y-b.y)<s-EPS))return;blocks.push(b);selected=blocks.length-1;selectedVision=selectedTunnel=selectedReflector=-1;}
+function syncPaintUndo(){ $('undoPaint').disabled=blocks.length<=paintStart; }
+function resizeReflector(v,radius){
+ const r=rect(),max=Math.min(v.x-r.x,r.x+r.w-v.x,v.y-r.y,r.y+r.h-v.y);
+ v.r=clamp(radius,Math.min(20,max),max);
+}
+function setPaint(on){
+ if(on&&!paintMode){paintStart=blocks.length;selected=selectedVision=selectedTunnel=selectedReflector=-1;}
+ if(!on&&paintMode)selected=-1;
+ paintMode=on;paintLast=null;
+ if(drag==='paint')drag=null;
+ $('paintActions').hidden=!on;
+ $('paintBlock').classList.toggle('on',on);
+ if(on){wallEdit=false;syncWallEdit();setDrawer(false);}
+ syncPaintUndo();draw();
+}
+function placeBlock(p){
+ const r=rect(),s=W*.09;
+ if(s>r.w||s>r.h||p.x<r.x||p.x>r.x+r.w||p.y<r.y||p.y>r.y+r.h)return;
+ const b={x:p.x-s/2,y:p.y-s/2,w:s,h:s};keepBlock(b);
+ if(blocks.some(o=>Math.abs(o.x-b.x)<s-EPS&&Math.abs(o.y-b.y)<s-EPS))return;
+ blocks.push(b);syncPaintUndo();
+}
 function keepBlock(b){
  const r=rect();b.x=clamp(b.x,r.x,r.x+r.w-b.w);b.y=clamp(b.y,r.y,r.y+r.h-b.h);
 }
@@ -662,7 +691,8 @@ function draw(){
  // 操作点
  if(!wallEdit&&!paintMode){
   reflectors.forEach((v,i)=>drawHandle(v,false,"#c28aff",i===selectedReflector));
-  blocks.forEach((b,i)=>drawHandle(b,true,'#ffbc55',i===selected));
+  if(reflectors[selectedReflector])drawResize(reflectors[selectedReflector]);
+  if(selected>=0&&blocks[selected])drawHandle(blocks[selected],true,'#ffbc55',true);
   visions.forEach((v,i)=>drawHandle(v,false,'#ffdb65',i===selectedVision));
   tunnels.forEach((v,i)=>drawHandle(v,false,tunnelColors[v.color],i===selectedTunnel));
   const c=controlPos();
@@ -689,8 +719,7 @@ canvas.addEventListener('pointerdown',e=>{
  }
 
  pointerId=e.pointerId;
- canvas.setPointerCapture(e.pointerId);
- const p=point(e);
+ const p=fp;
  last=p;
  pullStart=null;
 
@@ -699,10 +728,12 @@ canvas.addEventListener('pointerdown',e=>{
   drag=wallHit(p);
  }else{
   const v=lastIndex(visions,o=>handleHit(p,o,false));
-  const b=lastIndex(blocks,o=>handleHit(p,o,true));
+  const b=selected>=0&&blocks[selected]&&handleHit(p,blocks[selected],true)?selected:-1;
   const t=lastIndex(tunnels,o=>handleHit(p,o,false));
   const th=lastIndex(tunnels,o=>hit(p,o,tunnelRadius));
   const rh=lastIndex(reflectors,o=>handleHit(p,o,false)),rb=lastIndex(reflectors,o=>hit(p,o,o.r));
+  const resize=reflectors[selectedReflector];
+  if(resize&&hit(p,resizePos(resize),22/scale)){drag="resizeReflector";pullStart={r:resize.r,d:Math.hypot(p.x-resize.x,p.y-resize.y)};draw();return;}
   selectedReflector=-1;
   if(rh>=0){selectedReflector=rh;selected=selectedVision=selectedTunnel=-1;drag='reflector';}
   else if(rb>=0){selectedReflector=rb;selected=selectedVision=selectedTunnel=-1;drag=null;}
@@ -714,14 +745,14 @@ canvas.addEventListener('pointerdown',e=>{
   else if(th>=0){selectedTunnel=th;selectedVision=selected=-1;drag=null;}
   else if(visionHit(p)>=0){selectedTunnel=-1;selectedVision=visionHit(p);selected=-1;drag=null;}
   else if(blockHit(p)>=0){selectedTunnel=-1;selected=blockHit(p);selectedVision=-1;drag=null;}
-  else{drag='pull';pullStart=p;}
+  else{selected=selectedVision=selectedTunnel=-1;drag='pull';pullStart=p;}
  }
  draw();
 });
 
 canvas.addEventListener('pointermove',e=>{
  if(fingers.has(e.pointerId))fingers.set(e.pointerId,point(e));
- if(pinch){if(fingers.size===2){const [a,b]=[...fingers.values()];pinch.v.r=pinch.r*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d;keepReflector(pinch.v);draw();}return;}
+ if(pinch){if(fingers.size===2){const [a,b]=[...fingers.values()];resizeReflector(pinch.v,pinch.r*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d);draw();}return;}
  if(e.pointerId!==pointerId)return;
  e.preventDefault();
 
@@ -729,6 +760,7 @@ canvas.addEventListener('pointermove',e=>{
  const dx=p.x-last.x,dy=p.y-last.y;
 
  if(drag==='paint'&&paintLast){const dx=p.x-paintLast.x,dy=p.y-paintLast.y,len=Math.hypot(dx,dy),step=W*.09;const n=Math.floor(len/step);if(n){const a=paintLast;for(let i=1;i<=n;i++)placeBlock({x:a.x+dx/len*step*i,y:a.y+dy/len*step*i});paintLast={x:a.x+dx/len*step*n,y:a.y+dy/len*step*n};}}
+ else if(drag==='resizeReflector'&&selectedReflector>=0&&pullStart){const v=reflectors[selectedReflector];resizeReflector(v,pullStart.r+Math.hypot(p.x-v.x,p.y-v.y)-pullStart.d);}
  else if(drag==='reflector'&&selectedReflector>=0){const v=reflectors[selectedReflector];v.x+=dx;v.y+=dy;keepReflector(v);}
  else if(wallEdit&&drag){
   const horizontal=drag==='left'||drag==='right';
@@ -764,6 +796,7 @@ function endDrag(e){
 }
 canvas.addEventListener('pointerup',endDrag);
 canvas.addEventListener('pointercancel',endDrag);
+canvas.addEventListener('lostpointercapture',endDrag);
 
 // 反射回数（0〜20）
 function setBounces(value){
@@ -821,10 +854,10 @@ bindBounceHold($('visionPlus'),1,()=>visionBounces,setVisionBounces);
 
 $('paintBlock').onclick=()=>setPaint(!paintMode);
 $('finishPaint').onclick=()=>setPaint(false);
-$('undoPaint').onclick=()=>{blocks.pop();selected=-1;draw();};
-$('addReflector').onclick=()=>{setPaint(false);const r=rect(),v={x:r.x+r.w/2,y:r.y+r.h/2,r:100};keepReflector(v);reflectors.push(v);selectedReflector=reflectors.length-1;selected=selectedVision=selectedTunnel=-1;setDrawer(false);draw();notify('円を2本指で拡大・縮小');};
-$('removeReflector').onclick=()=>{if(selectedReflector<0){notify('削除する判定を選択してください');return;}reflectors.splice(selectedReflector,1);selectedReflector=-1;draw();};
-canvas.addEventListener('wheel',e=>{if(selectedReflector<0||!e.ctrlKey)return;e.preventDefault();const v=reflectors[selectedReflector];v.r*=Math.exp(-e.deltaY*.005);keepReflector(v);draw();},{passive:false});
+$('undoPaint').onclick=()=>{if(!paintMode||blocks.length<=paintStart)return;blocks.pop();syncPaintUndo();draw();};
+$('addReflector').onclick=()=>{setPaint(false);const r=rect(),v={x:r.x+r.w/2,y:r.y+r.h/2,r:100};keepReflector(v);reflectors.push(v);selectedReflector=reflectors.length-1;selected=selectedVision=selectedTunnel=-1;setDrawer(false);draw();};
+$('removeReflector').onclick=()=>{if(selectedReflector<0){notify('削除する円形判定を選択してください');return;}reflectors.splice(selectedReflector,1);selectedReflector=-1;draw();};
+canvas.addEventListener('wheel',e=>{if(selectedReflector<0||!e.ctrlKey)return;e.preventDefault();const v=reflectors[selectedReflector];resizeReflector(v,v.r*Math.exp(-e.deltaY*.005));draw();},{passive:false});
 // ブロック操作
 $('addBlock').onclick=()=>{
  setPaint(false);selectedReflector=-1;
@@ -898,7 +931,7 @@ $('file').addEventListener('change',e=>{
   // 壁設定は引き継ぐ
   origin={x:W*.70,y:H*.60};
 
-  blocks=[];reflectors=[];selectedReflector=-1;setPaint(false);
+  blocks=[];reflectors=[];selectedReflector=-1;setPaint(false);paintStart=0;syncPaintUndo();
   visions=[];selectedVision=-1;
   tunnels=[];selectedTunnel=-1;
   selected=-1;
@@ -932,7 +965,6 @@ document.addEventListener('contextmenu',e=>{
  if(!e.target.closest?.('input[type=number]'))e.preventDefault();
 });
 document.addEventListener('dragstart',e=>e.preventDefault());
-
 </script>
 </body>
 </html>
