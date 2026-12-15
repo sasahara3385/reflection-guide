@@ -130,7 +130,7 @@ input[type=number]{
  </label>
 </header>
 
-<div id="notice"></div>
+<div id="notice"></div><button id="finishPaint" style="display:none;position:fixed;top:80px;right:10px;z-index:5">配置完了</button>
 
 <div id="drawer" class="closed">
  <button id="toggle">▲ 設定メニューを開く</button>
@@ -174,6 +174,8 @@ input[type=number]{
    <div class="buttons">
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
+    <button id="paintBlock">一括配置</button><button id="undoPaint">1つ戻す</button>
+   </div><div class="buttons"><button id="addReflector">＋円形反射判定</button><button id="removeReflector">円形判定削除</button>
    </div>
    <div class="row"><label>ビジョンベース反射回数</label><div id="visionBounceControl"><button id="visionMinus" aria-label="分身の反射回数を減らす">−</button><span id="visionValue">3</span><button id="visionPlus" aria-label="分身の反射回数を増やす">＋</button></div></div>
    <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
@@ -207,6 +209,8 @@ let W=1179,H=2556;
 let origin={x:825,y:1534};
 let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
+let reflectors=[],selectedReflector=-1,paintMode=false,paintLast=null;
+const fingers=new Map();let pinch=null;
 let visions=[],selectedVision=-1;
 const visionRadius=70;
 const tunnelRadius=70;
@@ -271,7 +275,7 @@ function resize(){
  keepOriginVisible();
  visions.forEach(keepVision);
  tunnels.forEach(keepVision);
- blocks.forEach(keepBlock);
+ blocks.forEach(keepBlock);reflectors.forEach(keepReflector);
  draw();
 }
 
@@ -300,8 +304,8 @@ function syncWallInputs(){
 function updateWall(side,value){
  const v=Number(value);
  if(!Number.isFinite(v))return;
- const minW=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.w));
- const minH=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.h));
+ const minW=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.w),...reflectors.map(v=>2*v.r));
+ const minH=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.h),...reflectors.map(v=>2*v.r));
  const gapX=Math.min(100,Math.max(2,minW/W*100));
  const gapY=Math.min(100,Math.max(2,minH/H*100));
  if(side==='left')wall.left=clamp(v,0,Math.max(0,wall.right-gapX));
@@ -312,7 +316,7 @@ function updateWall(side,value){
  keepOriginVisible();
  visions.forEach(keepVision);
  tunnels.forEach(keepVision);
- blocks.forEach(keepBlock);
+ blocks.forEach(keepBlock);reflectors.forEach(keepReflector);
  draw();
 }
 
@@ -322,7 +326,7 @@ for(const side of ['left','right','top','bottom']){
 }
 
 $('wallEdit').onclick=()=>{
- wallEdit=!wallEdit;
+ setPaint(false);wallEdit=!wallEdit;
  syncWallEdit();
  setDrawer(false);
  draw();
@@ -330,12 +334,12 @@ $('wallEdit').onclick=()=>{
 
 $('wallReset').onclick=()=>{
  const old=wall;wall={...DEFAULT_WALL};
- const r=rect();if(((visions.length||tunnels.length)&&Math.min(r.w,r.h)<2*visionRadius)||blocks.some(b=>b.w>r.w||b.h>r.h)){wall=old;notify("ギミックが収まらないため壁をリセットできません",true);return;}
+ const r=rect();if(((visions.length||tunnels.length)&&Math.min(r.w,r.h)<2*visionRadius)||blocks.some(b=>b.w>r.w||b.h>r.h)||reflectors.some(v=>2*v.r>Math.min(r.w,r.h))){wall=old;notify("ギミックが収まらないため壁をリセットできません",true);return;}
  syncWallInputs();
  keepOriginVisible();
  visions.forEach(keepVision);
  tunnels.forEach(keepVision);
- blocks.forEach(keepBlock);
+ blocks.forEach(keepBlock);reflectors.forEach(keepReflector);
  draw();
 };
 
@@ -359,6 +363,9 @@ function controlPos(){
  return {x:origin.x,y:origin.y+630*(W/1179)};
 }
 
+function keepReflector(v){const r=rect();v.r=clamp(v.r,Math.min(20,r.w/2,r.h/2),Math.min(r.w,r.h)/2);v.x=clamp(v.x,r.x+v.r,r.x+r.w-v.r);v.y=clamp(v.y,r.y+v.r,r.y+r.h-v.r);}
+function setPaint(on){paintMode=on;paintLast=null;$('finishPaint').style.display=on?'block':'none';$('paintBlock').classList.toggle('on',on);if(on){wallEdit=false;syncWallEdit();setDrawer(false);}draw();}
+function placeBlock(p){const r=rect(),s=W*.09;if(s>r.w||s>r.h||p.x<r.x||p.x>r.x+r.w||p.y<r.y||p.y>r.y+r.h)return;const b={x:p.x-s/2,y:p.y-s/2,w:s,h:s};keepBlock(b);if(blocks.some(o=>Math.abs(o.x-b.x)<s-EPS&&Math.abs(o.y-b.y)<s-EPS))return;blocks.push(b);selected=blocks.length-1;selectedVision=selectedTunnel=selectedReflector=-1;}
 function keepBlock(b){
  const r=rect();b.x=clamp(b.x,r.x,r.x+r.w-b.w);b.y=clamp(b.y,r.y,r.y+r.h-b.h);
 }
@@ -493,6 +500,11 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
    if(h&&h.t>EPS/10&&(!best||h.t<best.t))best=h;
   }
 
+  if(!ignoreBlocks)for(const v of reflectors){
+   const x=p.x-v.x,y=p.y-v.y,rr=v.r+R,k=x*d.x+y*d.y,c=x*x+y*y-rr*rr,disc=k*k-c;
+   if(disc<=0)continue;const t=-k-Math.sqrt(disc);
+   if(t>EPS/10&&(!best||t<best.t))best={t,nx:(x+d.x*t)/rr,ny:(y+d.y*t)/rr};
+  }
   if(!best)break;
   // 本体のみテレポート。円への最初の進入を壁・ブロックと比較。
   let entry=null;
@@ -606,6 +618,7 @@ function draw(){
   ctx.strokeRect(b.x,b.y,b.w,b.h);
  });
 
+ reflectors.forEach((v,i)=>{ctx.beginPath();ctx.arc(v.x,v.y,v.r,0,Math.PI*2);ctx.fillStyle='#c28aff33';ctx.fill();ctx.strokeStyle=i===selectedReflector?'#fff':'#c28aff';ctx.lineWidth=2/scale;ctx.stroke();});
  // 軌道
  const path=trace();
  tunnels.forEach((v,i)=>{
@@ -647,7 +660,8 @@ function draw(){
  ctx.fill();
 
  // 操作点
- if(!wallEdit){
+ if(!wallEdit&&!paintMode){
+  reflectors.forEach((v,i)=>drawHandle(v,false,"#c28aff",i===selectedReflector));
   blocks.forEach((b,i)=>drawHandle(b,true,'#ffbc55',i===selected));
   visions.forEach((v,i)=>drawHandle(v,false,'#ffdb65',i===selectedVision));
   tunnels.forEach((v,i)=>drawHandle(v,false,tunnelColors[v.color],i===selectedTunnel));
@@ -668,7 +682,11 @@ function draw(){
 // タッチ・マウス操作
 canvas.addEventListener('pointerdown',e=>{
  e.preventDefault();
- if(pointerId!==null)return;
+ const fp=point(e);fingers.set(e.pointerId,fp);canvas.setPointerCapture(e.pointerId);
+ if(pointerId!==null){
+  if(!wallEdit&&!paintMode&&fingers.size===2&&selectedReflector>=0){const [a,b]=[...fingers.values()];const v=reflectors[selectedReflector];pinch={v,r:v.r,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};drag=null;}
+  return;
+ }
 
  pointerId=e.pointerId;
  canvas.setPointerCapture(e.pointerId);
@@ -676,14 +694,19 @@ canvas.addEventListener('pointerdown',e=>{
  last=p;
  pullStart=null;
 
- if(wallEdit){
+ if(paintMode){drag='paint';paintLast=p;placeBlock(p);}
+ else if(wallEdit){
   drag=wallHit(p);
  }else{
   const v=lastIndex(visions,o=>handleHit(p,o,false));
   const b=lastIndex(blocks,o=>handleHit(p,o,true));
   const t=lastIndex(tunnels,o=>handleHit(p,o,false));
   const th=lastIndex(tunnels,o=>hit(p,o,tunnelRadius));
-  if(t>=0){selectedTunnel=t;selectedVision=selected=-1;drag='tunnel';}
+  const rh=lastIndex(reflectors,o=>handleHit(p,o,false)),rb=lastIndex(reflectors,o=>hit(p,o,o.r));
+  selectedReflector=-1;
+  if(rh>=0){selectedReflector=rh;selected=selectedVision=selectedTunnel=-1;drag='reflector';}
+  else if(rb>=0){selectedReflector=rb;selected=selectedVision=selectedTunnel=-1;drag=null;}
+  else if(t>=0){selectedTunnel=t;selectedVision=selected=-1;drag='tunnel';}
   else if(v>=0){selectedTunnel=-1;selectedVision=v;selected=-1;drag='vision';}
   else if(b>=0){selectedTunnel=-1;selected=b;selectedVision=-1;drag='block';}
   else if(hit(p,controlPos(),Math.max(R*.54,28/scale))){drag='control';}
@@ -697,13 +720,17 @@ canvas.addEventListener('pointerdown',e=>{
 });
 
 canvas.addEventListener('pointermove',e=>{
+ if(fingers.has(e.pointerId))fingers.set(e.pointerId,point(e));
+ if(pinch){if(fingers.size===2){const [a,b]=[...fingers.values()];pinch.v.r=pinch.r*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d;keepReflector(pinch.v);draw();}return;}
  if(e.pointerId!==pointerId)return;
  e.preventDefault();
 
  const p=point(e);
  const dx=p.x-last.x,dy=p.y-last.y;
 
- if(wallEdit&&drag){
+ if(drag==='paint'&&paintLast){const dx=p.x-paintLast.x,dy=p.y-paintLast.y,len=Math.hypot(dx,dy),step=W*.09;const n=Math.floor(len/step);if(n){const a=paintLast;for(let i=1;i<=n;i++)placeBlock({x:a.x+dx/len*step*i,y:a.y+dy/len*step*i});paintLast={x:a.x+dx/len*step*n,y:a.y+dy/len*step*n};}}
+ else if(drag==='reflector'&&selectedReflector>=0){const v=reflectors[selectedReflector];v.x+=dx;v.y+=dy;keepReflector(v);}
+ else if(wallEdit&&drag){
   const horizontal=drag==='left'||drag==='right';
   updateWall(drag,horizontal?p.x/W*100:p.y/H*100);
  }else if(drag==='control'){
@@ -728,6 +755,7 @@ canvas.addEventListener('pointermove',e=>{
 });
 
 function endDrag(e){
+ fingers.delete(e.pointerId);if(pinch){pinch=null;pointerId=null;drag=null;pullStart=null;draw();return;}
  if(e.pointerId!==pointerId)return;
  pointerId=null;
  drag=null;
@@ -791,8 +819,15 @@ function setVisionBounces(value){
 bindBounceHold($('visionMinus'),-1,()=>visionBounces,setVisionBounces);
 bindBounceHold($('visionPlus'),1,()=>visionBounces,setVisionBounces);
 
+$('paintBlock').onclick=()=>setPaint(!paintMode);
+$('finishPaint').onclick=()=>setPaint(false);
+$('undoPaint').onclick=()=>{blocks.pop();selected=-1;draw();};
+$('addReflector').onclick=()=>{setPaint(false);const r=rect(),v={x:r.x+r.w/2,y:r.y+r.h/2,r:100};keepReflector(v);reflectors.push(v);selectedReflector=reflectors.length-1;selected=selectedVision=selectedTunnel=-1;setDrawer(false);draw();notify('円を2本指で拡大・縮小');};
+$('removeReflector').onclick=()=>{if(selectedReflector<0){notify('削除する円形判定を選択してください');return;}reflectors.splice(selectedReflector,1);selectedReflector=-1;draw();};
+canvas.addEventListener('wheel',e=>{if(selectedReflector<0||!e.ctrlKey)return;e.preventDefault();const v=reflectors[selectedReflector];v.r*=Math.exp(-e.deltaY*.005);keepReflector(v);draw();},{passive:false});
 // ブロック操作
 $('addBlock').onclick=()=>{
+ setPaint(false);selectedReflector=-1;
  const s=W*.09;
  const r=rect();if(s>r.w||s>r.h){notify("壁が狭すぎます",true);return;}
  const b={x:r.x+r.w/2-s/2,y:r.y+r.h/2-s/2,w:s,h:s};keepBlock(b);blocks.push(b);selectedVision=-1;selectedTunnel=-1;
@@ -812,6 +847,7 @@ $('removeBlock').onclick=()=>{
 };
 
 $('addVision').onclick=()=>{
+ setPaint(false);selectedReflector=-1;
  const r=rect();if(Math.min(r.w,r.h)<2*visionRadius){notify("壁が狭すぎます",true);return;}
  const count=visions.length===0?2:1;
  for(let i=0;i<count;i++){
@@ -825,6 +861,7 @@ $('removeVision').onclick=()=>{
  visions.splice(selectedVision,1);selectedVision=-1;draw();
 };
 $('addTunnel').onclick=()=>{
+ setPaint(false);selectedReflector=-1;
  const color=tunnelColors.findIndex((_,i)=>!tunnels.some(v=>v.color===i));
  if(color<0){notify('最大3ペアまで設置できます');return;}
  const r=rect();if(Math.min(r.w,r.h)<2*tunnelRadius){notify('壁が狭すぎます',true);return;}
@@ -861,7 +898,7 @@ $('file').addEventListener('change',e=>{
   // 壁設定は引き継ぐ
   origin={x:W*.70,y:H*.60};
 
-  blocks=[];
+  blocks=[];reflectors=[];selectedReflector=-1;setPaint(false);
   visions=[];selectedVision=-1;
   tunnels=[];selectedTunnel=-1;
   selected=-1;
@@ -895,6 +932,7 @@ document.addEventListener('contextmenu',e=>{
  if(!e.target.closest?.('input[type=number]'))e.preventDefault();
 });
 document.addEventListener('dragstart',e=>e.preventDefault());
+
 </script>
 </body>
 </html>
