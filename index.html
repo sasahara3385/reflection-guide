@@ -175,7 +175,7 @@ input[type=number]{
     <button id="addBlock">＋ブロック</button>
     <button id="removeBlock">ブロック削除</button>
     <button id="paintBlock">一括配置</button><button id="undoPaint">1つ戻す</button>
-   </div><div class="buttons"><button id="addReflector">＋円形反射判定</button><button id="removeReflector">円形判定削除</button>
+   </div><div class="buttons"><button id="addReflector">＋反射判定</button><button id="removeReflector">判定削除</button>
    </div>
    <div class="row"><label>ビジョンベース反射回数</label><div id="visionBounceControl"><button id="visionMinus" aria-label="分身の反射回数を減らす">−</button><span id="visionValue">3</span><button id="visionPlus" aria-label="分身の反射回数を増やす">＋</button></div></div>
    <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
@@ -823,7 +823,7 @@ $('paintBlock').onclick=()=>setPaint(!paintMode);
 $('finishPaint').onclick=()=>setPaint(false);
 $('undoPaint').onclick=()=>{blocks.pop();selected=-1;draw();};
 $('addReflector').onclick=()=>{setPaint(false);const r=rect(),v={x:r.x+r.w/2,y:r.y+r.h/2,r:100};keepReflector(v);reflectors.push(v);selectedReflector=reflectors.length-1;selected=selectedVision=selectedTunnel=-1;setDrawer(false);draw();notify('円を2本指で拡大・縮小');};
-$('removeReflector').onclick=()=>{if(selectedReflector<0){notify('削除する円形判定を選択してください');return;}reflectors.splice(selectedReflector,1);selectedReflector=-1;draw();};
+$('removeReflector').onclick=()=>{if(selectedReflector<0){notify('削除する判定を選択してください');return;}reflectors.splice(selectedReflector,1);selectedReflector=-1;draw();};
 canvas.addEventListener('wheel',e=>{if(selectedReflector<0||!e.ctrlKey)return;e.preventDefault();const v=reflectors[selectedReflector];v.r*=Math.exp(-e.deltaY*.005);keepReflector(v);draw();},{passive:false});
 // ブロック操作
 $('addBlock').onclick=()=>{
