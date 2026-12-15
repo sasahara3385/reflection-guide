@@ -177,6 +177,7 @@ input[type=number]{
    </div>
    <div class="row"><label>ビジョンベース反射回数</label><div id="visionBounceControl"><button id="visionMinus" aria-label="分身の反射回数を減らす">−</button><span id="visionValue">3</span><button id="visionPlus" aria-label="分身の反射回数を増やす">＋</button></div></div>
    <div class="buttons"><button id="addVision">＋ビジョンベース</button><button id="removeVision">ベース削除</button></div>
+   <div class="buttons"><button id="addTunnel">＋テレポトンネル</button><button id="removeTunnel">トンネル削除</button></div>
   </div>
  </div>
 </div>
@@ -208,6 +209,9 @@ let wall={...DEFAULT_WALL};
 let blocks=[],selected=-1;
 let visions=[],selectedVision=-1;
 const visionRadius=70;
+const tunnelRadius=70;
+const tunnelColors=["#ff626c","#66adff","#ffdb65"];
+let tunnels=[],selectedTunnel=-1;
 let visionBounces=3;
 let angle=-45,bounces=3;
 let wallEdit=false;
@@ -266,6 +270,7 @@ function resize(){
  oy=(vh-H*scale)/2;
  keepOriginVisible();
  visions.forEach(keepVision);
+ tunnels.forEach(keepVision);
  blocks.forEach(keepBlock);
  draw();
 }
@@ -295,8 +300,8 @@ function syncWallInputs(){
 function updateWall(side,value){
  const v=Number(value);
  if(!Number.isFinite(v))return;
- const minW=Math.max(2*R+1,visions.length?2*visionRadius:0,...blocks.map(b=>b.w));
- const minH=Math.max(2*R+1,visions.length?2*visionRadius:0,...blocks.map(b=>b.h));
+ const minW=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.w));
+ const minH=Math.max(2*R+1,(visions.length||tunnels.length)?2*visionRadius:0,...blocks.map(b=>b.h));
  const gapX=Math.min(100,Math.max(2,minW/W*100));
  const gapY=Math.min(100,Math.max(2,minH/H*100));
  if(side==='left')wall.left=clamp(v,0,Math.max(0,wall.right-gapX));
@@ -306,6 +311,7 @@ function updateWall(side,value){
  syncWallInputs();
  keepOriginVisible();
  visions.forEach(keepVision);
+ tunnels.forEach(keepVision);
  blocks.forEach(keepBlock);
  draw();
 }
@@ -324,10 +330,11 @@ $('wallEdit').onclick=()=>{
 
 $('wallReset').onclick=()=>{
  const old=wall;wall={...DEFAULT_WALL};
- const r=rect();if((visions.length&&Math.min(r.w,r.h)<2*visionRadius)||blocks.some(b=>b.w>r.w||b.h>r.h)){wall=old;notify("ギミックが収まらないため壁をリセットできません",true);return;}
+ const r=rect();if(((visions.length||tunnels.length)&&Math.min(r.w,r.h)<2*visionRadius)||blocks.some(b=>b.w>r.w||b.h>r.h)){wall=old;notify("ギミックが収まらないため壁をリセットできません",true);return;}
  syncWallInputs();
  keepOriginVisible();
  visions.forEach(keepVision);
+ tunnels.forEach(keepVision);
  blocks.forEach(keepBlock);
  draw();
 };
@@ -436,6 +443,7 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
  };
  let d={...direction};
  let count=0;
+ const used=new Set();
 
  // 壁に接した状態から外向きに発射
  const touchX=
@@ -486,6 +494,24 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
   }
 
   if(!best)break;
+  // 本体のみテレポート。円への最初の進入を壁・ブロックと比較。
+  let entry=null;
+  if(!ignoreBlocks)for(const v of tunnels){
+   if(used.has(v.color))continue;
+   const x=p.x-v.x,y=p.y-v.y,c=x*x+y*y-tunnelRadius*tunnelRadius,k=x*d.x+y*d.y,disc=k*k-c;
+   const t=c<=0?0:disc>=0?-k-Math.sqrt(disc):Infinity;
+   if(t>=0&&t<=best.t&&(!entry||t<entry.t))entry={v,t};
+  }
+  if(entry){
+   const v=entry.v,dest=tunnels.find(o=>o!==v&&o.color===v.color);
+   if(dest){
+    path.push({x:p.x+d.x*entry.t,y:p.y+d.y*entry.t});
+    used.add(v.color);
+    p={x:dest.x,y:dest.y};
+    path.push({...p,jump:true});
+    continue;
+   }
+  }
 
   const q={
    x:p.x+d.x*best.t,
@@ -508,6 +534,7 @@ function trace(start=origin,direction={x:Math.cos(rad(angle)),y:Math.sin(rad(ang
 // 最初の接触を軌道の順番と円への進入距離で特定
 function firstVision(path){
  for(let i=1;i<path.length;i++){
+  if(path[i].jump)continue;
   const a=path[i-1],b=path[i],len=Math.hypot(b.x-a.x,b.y-a.y);
   if(len<1e-9)continue;
   const d={x:(b.x-a.x)/len,y:(b.y-a.y)/len};
@@ -581,10 +608,16 @@ function draw(){
 
  // 軌道
  const path=trace();
+ tunnels.forEach((v,i)=>{
+  const color=tunnelColors[v.color];
+  ctx.beginPath();ctx.arc(v.x,v.y,tunnelRadius,0,Math.PI*2);
+  ctx.fillStyle=color+'33';ctx.fill();ctx.strokeStyle=i===selectedTunnel?'#fff':color;ctx.lineWidth=2/scale;ctx.stroke();
+  ctx.beginPath();ctx.arc(v.x,v.y,tunnelRadius*.65,0,Math.PI*2);ctx.strokeStyle=color;ctx.stroke();
+ });
  drawVision(path);
  ctx.beginPath();
  path.forEach((p,i)=>{
-  if(i===0)ctx.moveTo(p.x,p.y);
+  if(i===0||p.jump)ctx.moveTo(p.x,p.y);
   else ctx.lineTo(p.x,p.y);
  });
  ctx.lineCap='round';
@@ -617,6 +650,7 @@ function draw(){
  if(!wallEdit){
   blocks.forEach((b,i)=>drawHandle(b,true,'#ffbc55',i===selected));
   visions.forEach((v,i)=>drawHandle(v,false,'#ffdb65',i===selectedVision));
+  tunnels.forEach((v,i)=>drawHandle(v,false,tunnelColors[v.color],i===selectedTunnel));
   const c=controlPos();
   const rr=Math.max(22/scale,R*.54);
   ctx.beginPath();
@@ -647,12 +681,16 @@ canvas.addEventListener('pointerdown',e=>{
  }else{
   const v=lastIndex(visions,o=>handleHit(p,o,false));
   const b=lastIndex(blocks,o=>handleHit(p,o,true));
-  if(v>=0){selectedVision=v;selected=-1;drag='vision';}
-  else if(b>=0){selected=b;selectedVision=-1;drag='block';}
+  const t=lastIndex(tunnels,o=>handleHit(p,o,false));
+  const th=lastIndex(tunnels,o=>hit(p,o,tunnelRadius));
+  if(t>=0){selectedTunnel=t;selectedVision=selected=-1;drag='tunnel';}
+  else if(v>=0){selectedTunnel=-1;selectedVision=v;selected=-1;drag='vision';}
+  else if(b>=0){selectedTunnel=-1;selected=b;selectedVision=-1;drag='block';}
   else if(hit(p,controlPos(),Math.max(R*.54,28/scale))){drag='control';}
   else if(hit(p,origin,Math.max(BLUE_CIRCLE_DIAMETER/2,24/scale))){drag=null;}
-  else if(visionHit(p)>=0){selectedVision=visionHit(p);selected=-1;drag=null;}
-  else if(blockHit(p)>=0){selected=blockHit(p);selectedVision=-1;drag=null;}
+  else if(th>=0){selectedTunnel=th;selectedVision=selected=-1;drag=null;}
+  else if(visionHit(p)>=0){selectedTunnel=-1;selectedVision=visionHit(p);selected=-1;drag=null;}
+  else if(blockHit(p)>=0){selectedTunnel=-1;selected=blockHit(p);selectedVision=-1;drag=null;}
   else{drag='pull';pullStart=p;}
  }
  draw();
@@ -672,6 +710,8 @@ canvas.addEventListener('pointermove',e=>{
   origin.x+=dx;
   origin.y+=dy;
   keepOriginVisible();
+ }else if(drag==='tunnel'&&selectedTunnel>=0){
+  const v=tunnels[selectedTunnel];v.x+=dx;v.y+=dy;keepVision(v);
  }else if(drag==='vision'&&selectedVision>=0){
   const v=visions[selectedVision];v.x+=dx;v.y+=dy;keepVision(v);
  }else if(drag==='block'&&selected>=0){
@@ -755,7 +795,7 @@ bindBounceHold($('visionPlus'),1,()=>visionBounces,setVisionBounces);
 $('addBlock').onclick=()=>{
  const s=W*.09;
  const r=rect();if(s>r.w||s>r.h){notify("壁が狭すぎます",true);return;}
- const b={x:r.x+r.w/2-s/2,y:r.y+r.h/2-s/2,w:s,h:s};keepBlock(b);blocks.push(b);selectedVision=-1;
+ const b={x:r.x+r.w/2-s/2,y:r.y+r.h/2-s/2,w:s,h:s};keepBlock(b);blocks.push(b);selectedVision=-1;selectedTunnel=-1;
  selected=blocks.length-1;
  setDrawer(false);
  draw();
@@ -778,11 +818,24 @@ $('addVision').onclick=()=>{
   const v={x:r.x+r.w*(.25+.15*(visions.length%4)),y:r.y+r.h*.45};
   keepVision(v);visions.push(v);
  }
- selectedVision=visions.length-1;selected=-1;setDrawer(false);draw();
+ selectedVision=visions.length-1;selected=-1;selectedTunnel=-1;setDrawer(false);draw();
 };
 $('removeVision').onclick=()=>{
  if(selectedVision<0){notify('削除するベースを選択してください');return;}
  visions.splice(selectedVision,1);selectedVision=-1;draw();
+};
+$('addTunnel').onclick=()=>{
+ const color=tunnelColors.findIndex((_,i)=>!tunnels.some(v=>v.color===i));
+ if(color<0){notify('最大3ペアまで設置できます');return;}
+ const r=rect();if(Math.min(r.w,r.h)<2*tunnelRadius){notify('壁が狭すぎます',true);return;}
+ for(const x of [.25,.75]){
+  const v={x:r.x+r.w*x,y:r.y+r.h*(.22+.25*color),color};keepVision(v);tunnels.push(v);
+ }
+ selectedTunnel=tunnels.length-1;selectedVision=selected=-1;setDrawer(false);draw();
+};
+$('removeTunnel').onclick=()=>{
+ if(selectedTunnel<0){notify('削除するトンネルを選択してください');return;}
+ const color=tunnels[selectedTunnel].color;tunnels=tunnels.filter(v=>v.color!==color);selectedTunnel=-1;draw();
 };
 // 画像選択
 $('file').addEventListener('change',e=>{
@@ -810,6 +863,7 @@ $('file').addEventListener('change',e=>{
 
   blocks=[];
   visions=[];selectedVision=-1;
+  tunnels=[];selectedTunnel=-1;
   selected=-1;
   wallEdit=false;
 
